@@ -1,6 +1,6 @@
 <?php
 require_once dirname(__DIR__) . '/bootstrap.php';
-/* Auth::require(); */
+Auth::require();
 
 $languages   = Database::query('SELECT id, name FROM languages ORDER BY name');
 $categories  = Database::query('SELECT id, name FROM categories ORDER BY id');

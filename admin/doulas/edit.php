@@ -1,6 +1,6 @@
 <?php
 require_once dirname(__DIR__) . '/bootstrap.php';
-/* Auth::require(); */
+Auth::require();
 
 $id = (int)($_GET['id'] ?? 0);
 $doula = Database::query('SELECT * FROM doulas WHERE id = ?', [$id])[0] ?? null;

@@ -1,8 +1,12 @@
 <?php
-// Default password: doula2024  — change this immediately after first login
-// Admin login email — also receives a notification mail when a doula self-registers (register.php)
-define('ADMIN_EMAIL',         'jonas@poolside.se');
-define('ADMIN_PASSWORD_HASH', '$2y$10$9jtWeo4yXUvYeLtO3mS54e1Y63jN/O67MCZrWIUWpDaOhdgIxIkxm');
+// Admin login (admin/login.php). The password is stored only as a bcrypt hash;
+// generate a new one with: php -r "echo password_hash('new-password', PASSWORD_DEFAULT), PHP_EOL;"
+define('ADMIN_EMAIL',         'sacredcirclecic@gmail.com');
+define('ADMIN_PASSWORD_HASH', '$2y$10$iFGvuBN//F3lysJe9ZsATOfIo6GjT9oujoEOeDKtkSxdIQIAW2BaW');
+
+// Receives the "new doula registration" mail (register.php) and is the
+// Reply-To on the "your profile is live" mail sent to approved doulas.
+define('NOTIFY_EMAIL',        'jonas@poolside.se');
 
 // On a subdirectory install (Laragon): set APP_BASE_URL=/doula in the Apache vhost env.
 // On the production domain root: omit it or set it to empty string.

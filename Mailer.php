@@ -50,7 +50,7 @@ class Mailer
     /** Tell the admin a new self-registered profile awaits review. */
     public static function notifyAdminOfRegistration(int $id, array $d): bool
     {
-        if (!defined('ADMIN_EMAIL')) return false;
+        if (!defined('NOTIFY_EMAIL')) return false;
         $l = [self::class, 'oneLine'];
 
         $body = "A new doula profile has been submitted and is waiting for review.\n\n"
@@ -61,7 +61,7 @@ class Mailer
               . "Website: " . ($l($d['website']) ?: '—') . "\n\n"
               . "Review and approve it here:\n" . self::siteUrl("/admin/doulas/edit.php?id=$id") . "\n";
 
-        return self::send(ADMIN_EMAIL, 'New doula registration: ' . $l($d['name']), $body, $d['email'] ?? null);
+        return self::send(NOTIFY_EMAIL, 'New doula registration: ' . $l($d['name']), $body, $d['email'] ?? null);
     }
 
     /** Tell a doula their profile has been approved and is now live. */
@@ -78,6 +78,6 @@ class Mailer
               . self::SITE_NAME . "\n";
 
         return self::send((string)$doula['email'], 'Your profile is now live on the ' . self::SITE_NAME, $body,
-                          defined('ADMIN_EMAIL') ? ADMIN_EMAIL : null);
+                          defined('NOTIFY_EMAIL') ? NOTIFY_EMAIL : null);
     }
 }

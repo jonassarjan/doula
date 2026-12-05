@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/bootstrap.php';
-/* Auth::require(); */
+Auth::require();
 
 // Toggle active status
 if (isset($_GET['toggle']) && is_numeric($_GET['toggle'])) {

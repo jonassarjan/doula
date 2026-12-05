@@ -6,7 +6,7 @@
  */
 session_start();
 require_once __DIR__ . '/Database.php';
-require_once __DIR__ . '/admin/config.php';   // BASE_URL, UPLOAD_DIR, ADMIN_EMAIL
+require_once __DIR__ . '/admin/config.php';   // BASE_URL, UPLOAD_DIR, NOTIFY_EMAIL
 require_once __DIR__ . '/Mailer.php';
 
 const REGISTER_USER = 'doula';
