@@ -1,5 +1,6 @@
 <?php
 // Default password: doula2024  — change this immediately after first login
+// Admin login email — also receives a notification mail when a doula self-registers (register.php)
 define('ADMIN_EMAIL',         'jonas@poolside.se');
 define('ADMIN_PASSWORD_HASH', '$2y$10$9jtWeo4yXUvYeLtO3mS54e1Y63jN/O67MCZrWIUWpDaOhdgIxIkxm');
 

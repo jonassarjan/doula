@@ -1,9 +1,38 @@
 <?php
-require_once __DIR__ . '/bootstrap.php';
-GuestAuth::require();
+/*
+ * Public self-registration for doulas, protected by HTTP Basic auth.
+ * Submissions are saved as pending (is_pending = 1, is_active = 0) and
+ * only appear on the public map once an admin approves them in /admin/.
+ */
+session_start();
+require_once __DIR__ . '/Database.php';
+require_once __DIR__ . '/admin/config.php';   // BASE_URL, UPLOAD_DIR, ADMIN_EMAIL
+require_once __DIR__ . '/Mailer.php';
+
+const REGISTER_USER = 'doula';
+const REGISTER_PASS = 'doula';
+
+// --- HTTP Basic auth --------------------------------------------------
+// PHP_AUTH_* is set under mod_php; under CGI/FPM fall back to the raw header.
+$authUser = $_SERVER['PHP_AUTH_USER'] ?? null;
+$authPass = $_SERVER['PHP_AUTH_PW']   ?? null;
+if ($authUser === null) {
+    $header = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if (stripos($header, 'basic ') === 0) {
+        [$authUser, $authPass] = array_pad(explode(':', (string)base64_decode(substr($header, 6)), 2), 2, '');
+    }
+}
+if (!is_string($authUser) || !hash_equals(REGISTER_USER, $authUser)
+    || !is_string($authPass) || !hash_equals(REGISTER_PASS, $authPass)) {
+    header('WWW-Authenticate: Basic realm="Doula registration", charset="UTF-8"');
+    http_response_code(401);
+    echo 'Authentication required.';
+    exit;
+}
 
 $languages   = Database::query('SELECT id, name FROM languages ORDER BY name');
 $categories  = Database::query('SELECT id, name FROM categories ORDER BY id');
+$heritages   = Database::query('SELECT id, name FROM heritages ORDER BY sort_order, id');
 $countryList = require BASE_PATH . '/countries.php';
 $errors = [];
 $old    = [];
@@ -21,6 +50,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $country = trim($_POST['country']          ?? '');
     $lat     = trim($_POST['latitude']         ?? '');
     $lng     = trim($_POST['longitude']        ?? '');
+    $lgbtq   = $_POST['lgbtq_affirming'] ?? 'not_specified';
+    if (!in_array($lgbtq, ['yes', 'no', 'not_specified'], true)) $lgbtq = 'not_specified';
+    $online  = isset($_POST['online_sessions']) ? 1 : 0;
+    $heritageId = (int)($_POST['heritage_id'] ?? 0);
+    if (!in_array($heritageId, array_map('intval', array_column($heritages, 'id')), true)) $heritageId = null;
     $langs   = array_map('intval', $_POST['languages']  ?? []);
     $cats    = array_map('intval', $_POST['categories'] ?? []);
 
@@ -31,7 +65,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                    $errors['latitude']  = 'Enter a valid latitude (−90 to 90).';
     if ($lng === '' || !is_numeric($lng) || $lng < -180 || $lng > 180)
                    $errors['longitude'] = 'Enter a valid longitude (−180 to 180).';
-    if ($email   && !filter_var($email,   FILTER_VALIDATE_EMAIL)) $errors['email']   = 'Invalid email address.';
+    if ($email === '')                                 $errors['email']   = 'Email is required.';
+    elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) $errors['email']   = 'Invalid email address.';
     if ($website && !filter_var($website, FILTER_VALIDATE_URL))   $errors['website'] = 'Invalid URL.';
 
     $photo = null;
@@ -59,10 +94,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare('
                 INSERT INTO doulas
                     (name, bio, photo, certifications, years_experience, email, phone, website,
-                     city, country, latitude, longitude, is_active, is_pending, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NOW(), NOW())
+                     city, country, latitude, longitude, lgbtq_affirming, online_sessions, heritage_id,
+                     is_active, is_pending, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, NOW(), NOW())
             ')->execute([$name, $bio ?: null, $photo, $certs ?: null, $years, $email ?: null,
-                         $phone ?: null, $website ?: null, $city, $country, $lat, $lng]);
+                         $phone ?: null, $website ?: null, $city, $country, $lat, $lng, $lgbtq, $online, $heritageId]);
 
             $id = (int)$pdo->lastInsertId();
             foreach ($langs as $lid) {
@@ -73,8 +109,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->commit();
+            Mailer::notifyAdminOfRegistration($id, compact('name', 'city', 'country', 'email', 'phone', 'website'));
             $_SESSION['guest_flash'] = 'Thank you! Your profile has been submitted and is awaiting review. We\'ll make it live once approved.';
-            header('Location: ' . BASE_URL . '/guest/register.php');
+            header('Location: ' . BASE_URL . '/register.php');
             exit;
         } catch (Exception $e) {
             $pdo->rollBack();
@@ -112,10 +149,10 @@ unset($_SESSION['guest_flash']);
 <nav class="navbar navbar-dark bg-dark sticky-top shadow-sm">
     <div class="container">
         <span class="navbar-brand fw-semibold">
-            <i class="bi bi-heart-pulse me-1"></i> Doula Registry
+            <i class="bi bi-heart-pulse me-1"></i> Death Doula Registry
         </span>
-        <a href="<?= BASE_URL ?>/guest/logout.php" class="btn btn-sm btn-outline-light">
-            <i class="bi bi-box-arrow-right me-1"></i> Log out
+        <a href="<?= BASE_URL ?>/" class="btn btn-sm btn-outline-light">
+            <i class="bi bi-map me-1"></i> View registry
         </a>
     </div>
 </nav>
@@ -179,8 +216,8 @@ unset($_SESSION['guest_flash']);
             <div class="card-body">
                 <div class="row g-3">
                     <div class="col-12 col-md-6">
-                        <label class="form-label fw-medium">Email</label>
-                        <input type="email" name="email" class="form-control <?= isset($errors['email']) ? 'is-invalid' : '' ?>"
+                        <label class="form-label fw-medium">Email <span class="text-danger">*</span></label>
+                        <input type="email" name="email" required class="form-control <?= isset($errors['email']) ? 'is-invalid' : '' ?>"
                                value="<?= htmlspecialchars($old['email'] ?? '') ?>">
                         <?php if (isset($errors['email'])): ?>
                         <div class="invalid-feedback"><?= htmlspecialchars($errors['email']) ?></div>
@@ -271,12 +308,41 @@ unset($_SESSION['guest_flash']);
         </div>
 
         <div class="card mb-3">
-            <div class="card-header py-3">Category</div>
+            <div class="card-header py-3">Background &amp; services</div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <label class="form-label fw-medium" for="lgbtq_affirming">LGBTQIA+ affirming</label>
+                    <select name="lgbtq_affirming" id="lgbtq_affirming" class="form-select" style="max-width:220px;">
+                        <?php foreach (['yes' => 'Yes', 'no' => 'No', 'not_specified' => 'Not specified'] as $val => $label): ?>
+                        <option value="<?= $val ?>" <?= ($old['lgbtq_affirming'] ?? 'not_specified') === $val ? 'selected' : '' ?>><?= $label ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-medium" for="heritage_id">Shared heritage / cultural background</label>
+                    <select name="heritage_id" id="heritage_id" class="form-select" style="max-width:320px;">
+                        <option value="">— Select —</option>
+                        <?php foreach ($heritages as $h): ?>
+                        <option value="<?= $h['id'] ?>" <?= (string)($old['heritage_id'] ?? '') === (string)$h['id'] ? 'selected' : '' ?>><?= htmlspecialchars($h['name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="form-check form-switch mb-0">
+                    <input type="checkbox" class="form-check-input" role="switch"
+                           name="online_sessions" id="online_sessions" value="1"
+                           <?= !empty($old['online_sessions']) ? 'checked' : '' ?>>
+                    <label class="form-check-label fw-medium" for="online_sessions">Online sessions available</label>
+                </div>
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header py-3">Type of doula</div>
             <div class="card-body">
                 <div class="d-flex flex-column gap-2">
                     <?php foreach ($categories as $cat): ?>
                     <div class="form-check">
-                        <input type="checkbox" class="form-check-input" name="categories[]"
+                        <input type="radio" class="form-check-input" name="categories[]"
                                value="<?= $cat['id'] ?>" id="cat_<?= $cat['id'] ?>"
                                <?= in_array($cat['id'], array_map('intval', $old['categories'] ?? [])) ? 'checked' : '' ?>>
                         <label class="form-check-label" for="cat_<?= $cat['id'] ?>">

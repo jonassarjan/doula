@@ -13,6 +13,7 @@ if (!$doula) {
 
 $languages     = Database::query('SELECT id, name FROM languages ORDER BY name');
 $categories    = Database::query('SELECT id, name FROM categories ORDER BY id');
+$heritages   = Database::query('SELECT id, name FROM heritages ORDER BY sort_order, id');
 $countryList   = require BASE_PATH . '/countries.php';
 $selectedLangs = array_column(
     Database::query('SELECT language_id FROM doula_language WHERE doula_id = ?', [$id]),
@@ -39,7 +40,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $country = trim($_POST['country']          ?? '');
     $lat     = trim($_POST['latitude']         ?? '');
     $lng     = trim($_POST['longitude']        ?? '');
-    $active  = isset($_POST['is_active']) ? 1 : 0;
+    $status  = $_POST['status'] ?? 'active';
+    if (!in_array($status, ['active', 'inactive', 'pending'], true)) $status = 'active';
+    $active  = $status === 'active'  ? 1 : 0;
+    $pending = $status === 'pending' ? 1 : 0;
+    $lgbtq   = $_POST['lgbtq_affirming'] ?? 'not_specified';
+    if (!in_array($lgbtq, ['yes', 'no', 'not_specified'], true)) $lgbtq = 'not_specified';
+    $online  = isset($_POST['online_sessions']) ? 1 : 0;
+    $heritageId = (int)($_POST['heritage_id'] ?? 0);
+    if (!in_array($heritageId, array_map('intval', array_column($heritages, 'id')), true)) $heritageId = null;
     $langs   = array_map('intval', $_POST['languages']  ?? []);
     $cats    = array_map('intval', $_POST['categories'] ?? []);
 
@@ -50,7 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                    $errors['latitude']  = 'Enter a valid latitude (−90 to 90).';
     if ($lng === '' || !is_numeric($lng) || $lng < -180 || $lng > 180)
                    $errors['longitude'] = 'Enter a valid longitude (−180 to 180).';
-    if ($email   && !filter_var($email,   FILTER_VALIDATE_EMAIL)) $errors['email']   = 'Invalid email address.';
+    if ($email === '')                                 $errors['email']   = 'Email is required.';
+    elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) $errors['email']   = 'Invalid email address.';
     if ($website && !filter_var($website, FILTER_VALIDATE_URL))   $errors['website'] = 'Invalid URL.';
 
     $photo = $doula['photo'];
@@ -81,10 +91,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 UPDATE doulas SET
                     name=?, bio=?, photo=?, certifications=?, years_experience=?,
                     email=?, phone=?, website=?, city=?, country=?,
-                    latitude=?, longitude=?, is_active=?, is_pending=0, updated_at=NOW()
+                    latitude=?, longitude=?, is_active=?, is_pending=?, lgbtq_affirming=?, online_sessions=?, heritage_id=?,
+                    updated_at=NOW()
                 WHERE id=?
             ')->execute([$name, $bio ?: null, $photo, $certs ?: null, $years, $email ?: null,
-                         $phone ?: null, $website ?: null, $city, $country, $lat, $lng, $active, $id]);
+                         $phone ?: null, $website ?: null, $city, $country, $lat, $lng, $active, $pending, $lgbtq, $online, $heritageId, $id]);
 
             $pdo->prepare('DELETE FROM doula_language WHERE doula_id = ?')->execute([$id]);
             foreach ($langs as $lid) {
@@ -96,7 +107,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->commit();
-            $_SESSION['flash'] = ['type' => 'success', 'message' => "\"$name\" has been updated."];
+            $flash = ['type' => 'success', 'message' => "\"$name\" has been updated."];
+            // Pending -> Active is an approval: let the doula know they're live
+            if ($doula['is_pending'] && $status === 'active') {
+                $flash = Mailer::notifyDoulaApproved(['name' => $name, 'email' => $email])
+                    ? ['type' => 'success', 'message' => "\"$name\" has been approved and notified by email."]
+                    : ['type' => 'warning', 'message' => "\"$name\" has been approved, but the notification email could not be sent."];
+            }
+            $_SESSION['flash'] = $flash;
             header('Location: ' . BASE_URL . '/admin/');
             exit;
         } catch (Exception $e) {
@@ -125,7 +143,7 @@ require_once ADMIN_PATH . '/partials/header.php';
 <div class="alert alert-warning">
     <i class="bi bi-clock me-1"></i>
     This profile was submitted by the doula and is <strong>pending review</strong>.
-    Check "Active listing" below and save to approve and publish it.
+    Set Status to "Active" below and save to approve and publish it.
 </div>
 <?php endif; ?>
 
@@ -173,8 +191,8 @@ require_once ADMIN_PATH . '/partials/header.php';
         <div class="card-body">
             <div class="row g-3">
                 <div class="col-12 col-md-6">
-                    <label class="form-label fw-medium">Email</label>
-                    <input type="email" name="email" class="form-control <?= isset($errors['email']) ? 'is-invalid' : '' ?>"
+                    <label class="form-label fw-medium">Email <span class="text-danger">*</span></label>
+                    <input type="email" name="email" required class="form-control <?= isset($errors['email']) ? 'is-invalid' : '' ?>"
                            value="<?= htmlspecialchars($old['email'] ?? '') ?>">
                     <?php if (isset($errors['email'])): ?>
                     <div class="invalid-feedback"><?= htmlspecialchars($errors['email']) ?></div>
@@ -272,12 +290,41 @@ require_once ADMIN_PATH . '/partials/header.php';
     </div>
 
     <div class="card mb-3">
-        <div class="card-header py-3">Categories</div>
+        <div class="card-header py-3">Background &amp; services</div>
+        <div class="card-body">
+            <div class="mb-3">
+                <label class="form-label fw-medium" for="lgbtq_affirming">LGBTQIA+ affirming</label>
+                <select name="lgbtq_affirming" id="lgbtq_affirming" class="form-select" style="max-width:220px;">
+                    <?php foreach (['yes' => 'Yes', 'no' => 'No', 'not_specified' => 'Not specified'] as $val => $label): ?>
+                    <option value="<?= $val ?>" <?= ($old['lgbtq_affirming'] ?? 'not_specified') === $val ? 'selected' : '' ?>><?= $label ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-medium" for="heritage_id">Shared heritage / cultural background</label>
+                <select name="heritage_id" id="heritage_id" class="form-select" style="max-width:320px;">
+                    <option value="">— Select —</option>
+                    <?php foreach ($heritages as $h): ?>
+                    <option value="<?= $h['id'] ?>" <?= (string)($old['heritage_id'] ?? '') === (string)$h['id'] ? 'selected' : '' ?>><?= htmlspecialchars($h['name']) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="form-check form-switch mb-0">
+                <input type="checkbox" class="form-check-input" role="switch"
+                       name="online_sessions" id="online_sessions" value="1"
+                       <?= !empty($old['online_sessions']) ? 'checked' : '' ?>>
+                <label class="form-check-label fw-medium" for="online_sessions">Online sessions available</label>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header py-3">Type of doula</div>
         <div class="card-body">
             <div class="d-flex flex-wrap gap-2">
                 <?php foreach ($categories as $cat): ?>
                 <div class="form-check">
-                    <input type="checkbox" class="form-check-input" name="categories[]"
+                    <input type="radio" class="form-check-input" name="categories[]"
                            value="<?= $cat['id'] ?>" id="cat_<?= $cat['id'] ?>"
                            <?= in_array((int)$cat['id'], array_map('intval', $selectedCats)) ? 'checked' : '' ?>>
                     <label class="form-check-label" for="cat_<?= $cat['id'] ?>">
@@ -313,11 +360,14 @@ require_once ADMIN_PATH . '/partials/header.php';
 
     <div class="card mb-4">
         <div class="card-body">
-            <div class="form-check form-switch mb-0">
-                <input type="checkbox" class="form-check-input" role="switch"
-                       name="is_active" id="is_active" value="1"
-                       <?= ($old['is_active'] ?? 0) ? 'checked' : '' ?>>
-                <label class="form-check-label fw-medium" for="is_active">Active listing</label>
+            <div class="d-flex align-items-center gap-2">
+                <label class="form-label fw-medium mb-0" for="status">Status</label>
+                <select name="status" id="status" class="form-select" style="max-width:260px;">
+                    <?php $curStatus = $_POST['status'] ?? ($doula['is_pending'] ? 'pending' : ($doula['is_active'] ? 'active' : 'inactive')); ?>
+                    <?php foreach (['active' => 'Active — shown on the map', 'inactive' => 'Inactive — hidden', 'pending' => 'Pending review — hidden'] as $val => $label): ?>
+                    <option value="<?= $val ?>" <?= $curStatus === $val ? 'selected' : '' ?>><?= $label ?></option>
+                    <?php endforeach; ?>
+                </select>
             </div>
         </div>
     </div>

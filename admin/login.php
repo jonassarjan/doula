@@ -26,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login — Doula Registry</title>
+    <title>Login — Death Doula Registry</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
     <style>
@@ -40,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="col-12 col-sm-9 col-md-6 col-lg-4">
             <div class="text-center mb-4">
                 <i class="bi bi-heart-pulse text-dark" style="font-size:2.4rem;"></i>
-                <h1 class="h4 mt-2 fw-semibold">Doula Registry</h1>
+                <h1 class="h4 mt-2 fw-semibold">Death Doula Registry</h1>
                 <p class="text-muted small">Admin</p>
             </div>
             <div class="card rounded-4 p-4">

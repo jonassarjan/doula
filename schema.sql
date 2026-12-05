@@ -91,14 +91,46 @@ CREATE TABLE `doulas` (
     `longitude`        DECIMAL(10, 7)      NOT NULL,
     `is_active`        TINYINT(1)          NOT NULL DEFAULT 1,
     `is_pending`       TINYINT(1)          NOT NULL DEFAULT 0,
+    `lgbtq_affirming`  ENUM('yes','no','not_specified') NOT NULL DEFAULT 'not_specified',
+    `online_sessions`  TINYINT(1)          NOT NULL DEFAULT 0,
+    `heritage_id`      TINYINT UNSIGNED    NULL,
     `created_at`       TIMESTAMP           NULL DEFAULT NULL,
     `updated_at`       TIMESTAMP           NULL DEFAULT NULL,
     PRIMARY KEY (`id`),
     KEY `doulas_country_index` (`country`),
     KEY `doulas_city_index` (`city`),
     KEY `doulas_is_active_index` (`is_active`),
-    KEY `doulas_latlng_index` (`latitude`, `longitude`)
+    KEY `doulas_latlng_index` (`latitude`, `longitude`),
+    KEY `doulas_heritage_id_index` (`heritage_id`),
+    CONSTRAINT `fk_doulas_heritage`
+        FOREIGN KEY (`heritage_id`) REFERENCES `heritages` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+-- heritages  (shared heritage / cultural background)
+-- is_searchable = 0 hides an option from the public search
+-- --------------------------------------------------------
+CREATE TABLE `heritages` (
+    `id`            TINYINT UNSIGNED    NOT NULL AUTO_INCREMENT,
+    `name`          VARCHAR(100)        NOT NULL,
+    `sort_order`    TINYINT UNSIGNED    NOT NULL DEFAULT 0,
+    `is_searchable` TINYINT(1)          NOT NULL DEFAULT 1,
+    PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `heritages` (`name`, `sort_order`, `is_searchable`) VALUES
+('African / African diaspora',       1, 1),
+('Asian',                            2, 1),
+('European',                         3, 1),
+('Indigenous',                       4, 1),
+('Latin American / Hispanic',        5, 1),
+('Middle Eastern / North African',   6, 1),
+('Pacific Islander',                 7, 1),
+('South Asian',                      8, 1),
+('Southeast Asian',                  9, 1),
+('Mixed / multicultural',           10, 1),
+('Other',                           11, 0),
+('Prefer not to say',               12, 0);
 
 -- --------------------------------------------------------
 -- categories
@@ -111,7 +143,7 @@ CREATE TABLE `categories` (
 
 INSERT INTO `categories` (`name`) VALUES
 ('Completed the Journey with Death and fully ready to be a death doula'),
-('Already practising as a death doula but not yet completed Journey with Death'),
+('Already practicing as a death doula but not yet completed Journey with Death'),
 ('Student of Death - doula in preparation'),
 ('Affiliate Doula from another compatible training organisation');
 

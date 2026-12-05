@@ -6,11 +6,28 @@ $baseUrl = rtrim(getenv('APP_BASE_URL') ?: '', '/');
 $name             = trim($_GET['name']    ?? '');
 $country          = trim($_GET['country'] ?? '');
 $city             = trim($_GET['city']    ?? '');
-$selectedCats     = array_map('intval', $_GET['category'] ?? []);
+$selectedCat      = (int)($_GET['type'] ?? 0);           // 0 = any type of doula
+$lgbtq            = $_GET['lgbtq'] ?? 'not_specified';    // not_specified = wildcard
+if (!in_array($lgbtq, ['yes', 'no', 'not_specified'], true)) $lgbtq = 'not_specified';
+$onlineOnly       = !empty($_GET['online']);
+$selectedHeritage = (int)($_GET['heritage'] ?? 0);       // 0 = any heritage
+
+$selectedLangs    = array_values(array_filter(array_map('intval', (array)($_GET['lang'] ?? []))));
 
 $allCategories = Database::query('SELECT id, name FROM categories ORDER BY id');
+// "Other" / "Prefer not to say" are not searchable (is_searchable = 0)
+$allHeritages  = Database::query('SELECT id, name FROM heritages WHERE is_searchable = 1 ORDER BY sort_order, id');
+if (!in_array($selectedHeritage, array_map('intval', array_column($allHeritages, 'id')), true)) $selectedHeritage = 0;
+// Only offer languages that at least one active doula speaks
+$allLanguages  = Database::query('
+    SELECT DISTINCT l.id, l.name
+    FROM languages l
+    JOIN doula_language dl ON dl.language_id = l.id
+    JOIN doulas d          ON d.id = dl.doula_id AND d.is_active = 1 AND d.is_pending = 0
+    ORDER BY l.name
+');
 
-$where  = 'WHERE d.is_active = 1';
+$where  = 'WHERE d.is_active = 1 AND d.is_pending = 0';   // only approved, active doulas are public
 $params = [];
 
 if ($name !== '') {
@@ -25,16 +42,33 @@ if ($city !== '') {
     $where   .= ' AND d.city LIKE ?';
     $params[] = '%' . $city . '%';
 }
-if (!empty($selectedCats)) {
-    $placeholders = implode(',', array_fill(0, count($selectedCats), '?'));
-    $where       .= " AND d.id IN (SELECT doula_id FROM doula_category WHERE category_id IN ($placeholders))";
-    $params       = array_merge($params, $selectedCats);
+if ($selectedCat > 0) {
+    $where   .= ' AND d.id IN (SELECT doula_id FROM doula_category WHERE category_id = ?)';
+    $params[] = $selectedCat;
+}
+if ($lgbtq !== 'not_specified') {
+    $where   .= ' AND d.lgbtq_affirming = ?';
+    $params[] = $lgbtq;
+}
+if ($selectedLangs) {
+    // Match doulas who speak ANY of the selected languages
+    $placeholders = implode(',', array_fill(0, count($selectedLangs), '?'));
+    $where       .= " AND d.id IN (SELECT doula_id FROM doula_language WHERE language_id IN ($placeholders))";
+    $params       = array_merge($params, $selectedLangs);
+}
+if ($onlineOnly) {
+    $where .= ' AND d.online_sessions = 1';
+}
+if ($selectedHeritage > 0) {
+    $where   .= ' AND d.heritage_id = ?';
+    $params[] = $selectedHeritage;
 }
 
 $doulas = Database::query("
     SELECT d.id, d.name, d.photo, d.bio, d.certifications, d.city, d.country,
            d.latitude, d.longitude, d.email, d.phone, d.website,
-           d.years_experience,
+           d.years_experience, d.lgbtq_affirming, d.online_sessions,
+           h.name AS heritage_name,
            GROUP_CONCAT(DISTINCT l.name   ORDER BY l.name   SEPARATOR ', ') AS language_list,
            GROUP_CONCAT(DISTINCT cat.name ORDER BY cat.id   SEPARATOR ', ') AS category_list
     FROM doulas d
@@ -42,6 +76,7 @@ $doulas = Database::query("
     LEFT JOIN languages l        ON l.id          = dl.language_id
     LEFT JOIN doula_category dc  ON dc.doula_id  = d.id
     LEFT JOIN categories cat     ON cat.id        = dc.category_id
+    LEFT JOIN heritages h        ON h.id          = d.heritage_id
     $where
     GROUP BY d.id
     ORDER BY d.name
@@ -64,18 +99,22 @@ $mapData = json_encode(
         'years'  => $d['years_experience'] ?? '',
         'bio'    => $d['bio']            ?? '',
         'certs'  => $d['certifications'] ?? '',
+        'lgbtq'  => $d['lgbtq_affirming'] ?? 'not_specified',
+        'online' => (bool)$d['online_sessions'],
+        // "Prefer not to say" is not shown publicly; "Other" is
+        'heritage' => ($d['heritage_name'] && $d['heritage_name'] !== 'Prefer not to say') ? $d['heritage_name'] : '',
     ], $doulas),
     JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
 );
 
-$isFiltered = $name || $country || $city || !empty($selectedCats);
+$isFiltered = $name || $country || $city || $selectedCat || $lgbtq !== 'not_specified' || $onlineOnly || $selectedLangs || $selectedHeritage;
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Find a Death Doula — Doula Registry</title>
+    <title>Find a Death Doula — Death Doula Registry</title>
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
@@ -240,7 +279,37 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
             .mobile-toggle { display: flex !important; }
         }
         .mobile-toggle { display: none; }
+
+        /* --- Language multiselect (Tom Select) ---------------------- */
+        .lang-filter { min-width: 160px; max-width: 260px; }
+        /* Match Bootstrap's form-control-sm height (31px) like the other search fields */
+        /* The wrapper (.form-control-sm) carries the 1px border, so the inner
+           control is 29px: 21px line + 2 × 4px padding. */
+        .lang-filter .ts-wrapper.form-control-sm { min-height: 0; }
+        .lang-filter .ts-wrapper.multi .ts-control,
+        .lang-filter .ts-wrapper.multi.has-items .ts-control {
+            min-height: calc(1.5em + .5rem);
+            padding: .25rem .5rem !important;
+            font-size: .875rem;
+            line-height: 1.5;
+            align-items: center;
+        }
+        .lang-filter .ts-wrapper.multi .ts-control > input {
+            min-height: 0;
+            margin: 0 !important;
+            padding: 0;
+            line-height: 1.5;
+            font-size: .875rem;
+        }
+        .lang-filter .ts-wrapper.multi .ts-control > .item {
+            margin: 2px 4px 2px 0;
+            padding: 0 4px;
+            font-size: .75rem;
+            line-height: 1.4;
+        }
+        .lang-filter .ts-dropdown { color: #212529; font-size: .875rem; }
     </style>
+    <link href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" rel="stylesheet">
 </head>
 <body>
 <div class="page-wrapper">
@@ -248,12 +317,21 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
     <!-- Header -->
     <div class="site-header">
         <div>
-            <div class="brand"><i class="bi bi-heart-pulse me-1"></i> Doula Registry</div>
+            <div class="brand"><i class="bi bi-heart-pulse me-1"></i> Death Doula Registry</div>
             <div class="tagline">Find a death doula near you</div>
         </div>
 
         <!-- Search -->
         <form method="GET" class="d-flex flex-wrap gap-2 align-items-center flex-grow-1">
+            <select name="type" class="form-select form-select-sm" style="max-width:220px;"
+                    aria-label="Type of doula" title="Type of doula">
+                <option value="">Type of doula: Any</option>
+                <?php foreach ($allCategories as $cat): ?>
+                <option value="<?= $cat['id'] ?>" <?= (int)$cat['id'] === $selectedCat ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($cat['name']) ?>
+                </option>
+                <?php endforeach; ?>
+            </select>
             <input type="text" name="name" class="form-control form-control-sm"
                    placeholder="Name" style="max-width:150px;"
                    value="<?= htmlspecialchars($name) ?>">
@@ -269,6 +347,36 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
             <input type="text" name="city" class="form-control form-control-sm"
                    placeholder="City" style="max-width:130px;"
                    value="<?= htmlspecialchars($city) ?>">
+            <div class="lang-filter">
+                <select name="lang[]" id="langSelect" multiple aria-label="Languages" placeholder="Languages"
+                        class="form-control form-control-sm">
+                    <?php foreach ($allLanguages as $l): ?>
+                    <option value="<?= $l['id'] ?>" <?= in_array((int)$l['id'], $selectedLangs, true) ? 'selected' : '' ?>>
+                        <?= htmlspecialchars($l['name']) ?>
+                    </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <select name="lgbtq" class="form-select form-select-sm" style="max-width:230px;"
+                    aria-label="LGBTQIA+ affirming">
+                <?php foreach (['not_specified' => 'Not specified', 'yes' => 'Yes', 'no' => 'No'] as $val => $label): ?>
+                <option value="<?= $val ?>" <?= $lgbtq === $val ? 'selected' : '' ?>>LGBTQIA+ affirming: <?= $label ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="heritage" class="form-select form-select-sm" style="max-width:230px;"
+                    aria-label="Shared heritage / cultural background" title="Shared heritage / cultural background">
+                <option value="">Heritage: Any</option>
+                <?php foreach ($allHeritages as $h): ?>
+                <option value="<?= $h['id'] ?>" <?= (int)$h['id'] === $selectedHeritage ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($h['name']) ?>
+                </option>
+                <?php endforeach; ?>
+            </select>
+            <div class="form-check mb-0 text-nowrap">
+                <input type="checkbox" class="form-check-input" name="online" value="1" id="online"
+                       <?= $onlineOnly ? 'checked' : '' ?>>
+                <label class="form-check-label small" for="online">Online sessions available</label>
+            </div>
             <button type="submit" class="btn btn-sm btn-light">
                 <i class="bi bi-search"></i> Search
             </button>
@@ -277,18 +385,6 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
                 <i class="bi bi-x"></i> Clear
             </a>
             <?php endif; ?>
-            <div class="d-flex flex-wrap gap-1 align-items-center w-100 mt-1">
-                <small class="text-secondary me-1" style="white-space:nowrap;">Category:</small>
-                <?php foreach ($allCategories as $cat): ?>
-                <input type="checkbox" class="btn-check" name="category[]"
-                       id="cat_<?= $cat['id'] ?>" value="<?= $cat['id'] ?>"
-                       <?= in_array((int)$cat['id'], $selectedCats) ? 'checked' : '' ?>>
-                <label class="btn btn-sm btn-outline-light py-0 px-2" style="font-size:.75rem;"
-                       for="cat_<?= $cat['id'] ?>">
-                    <?= htmlspecialchars($cat['name']) ?>
-                </label>
-                <?php endforeach; ?>
-            </div>
         </form>
     </div>
 
@@ -309,7 +405,11 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
         <div class="list-panel" id="listPanel">
             <div class="list-meta">
                 <?php if ($isFiltered): ?>
-                    <?= count($doulas) ?> result<?= count($doulas) !== 1 ? 's' : '' ?> found
+                    <?php if (count($doulas) === 0): ?>
+                    No doulas match your search
+                    <?php else: ?>
+                    <?= count($doulas) ?> doula<?= count($doulas) !== 1 ? 's match' : ' matches' ?> your search
+                    <?php endif; ?>
                 <?php else: ?>
                     <?= count($doulas) ?> doula<?= count($doulas) !== 1 ? 's' : '' ?> registered
                 <?php endif; ?>
@@ -318,7 +418,8 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
                 <?php if (empty($doulas)): ?>
                 <div class="text-center text-muted py-5">
                     <i class="bi bi-search" style="font-size:2rem;"></i>
-                    <p class="mt-2 small">No doulas found for your search.</p>
+                    <p class="mt-2 small mb-1">No doulas match your search.</p>
+                    <p class="small">Try removing a filter or searching a wider area.</p>
                     <a href="<?= $baseUrl ?>/" class="btn btn-sm btn-outline-secondary">Clear filters</a>
                 </div>
                 <?php else: ?>
@@ -350,6 +451,21 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
                                 <?= htmlspecialchars(trim($cat)) ?>
                             </span>
                             <?php endforeach; ?>
+                        </div>
+                        <?php endif; ?>
+
+                        <?php if ($d['lgbtq_affirming'] === 'yes' || $d['online_sessions']): ?>
+                        <div class="mt-1">
+                            <?php if ($d['lgbtq_affirming'] === 'yes'): ?>
+                            <span class="badge fw-normal" style="font-size:.7rem;background:#f3e8fd;color:#6f2dbd;">
+                                <i class="bi bi-rainbow"></i> LGBTQIA+ affirming
+                            </span>
+                            <?php endif; ?>
+                            <?php if ($d['online_sessions']): ?>
+                            <span class="badge fw-normal" style="font-size:.7rem;background:#e6f4ea;color:#1e7b3a;">
+                                <i class="bi bi-camera-video"></i> Online sessions
+                            </span>
+                            <?php endif; ?>
                         </div>
                         <?php endif; ?>
 
@@ -414,6 +530,15 @@ $isFiltered = $name || $country || $city || !empty($selectedCats);
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
+<script>
+new TomSelect('#langSelect', {
+    plugins: ['remove_button'],
+    placeholder: 'Languages',
+    hidePlaceholder: true,
+    maxOptions: null,
+});
+</script>
 <script>
 const doulas  = <?= $mapData ?>;
 const markers = {};
@@ -454,26 +579,34 @@ doulas.forEach(d => {
         .addTo(map)
         .bindPopup(popup, { minWidth: 180 });
 
+    // Clicking a pin behaves like clicking the doula in the list:
+    // highlight + scroll the card, zoom in, open the popup and the profile panel.
     marker.on('click', () => {
         const card = document.querySelector(`.doula-card[data-id="${d.id}"]`);
-        if (card) {
-            setActiveCard(d.id);
-            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        selectDoula(d.id);
     });
 
     markers[d.id] = marker;
 });
 
 // --- Fit map to markers -----------------------------------------------
-if (doulas.length === 1) {
-    map.setView([doulas[0].lat, doulas[0].lng], 12);
-} else if (doulas.length > 1) {
-    const group = L.featureGroup(Object.values(markers));
-    map.fitBounds(group.getBounds().pad(0.15));
-} else {
-    map.setView([20, 0], 2);
+// Shows every doula in the current result set. Used on load and by the
+// "Show all doulas" button.
+function showAllDoulas(animate = false) {
+    const opts = { animate, duration: 0.6 };
+    if (doulas.length === 1) {
+        animate ? map.flyTo([doulas[0].lat, doulas[0].lng], 12, opts)
+                : map.setView([doulas[0].lat, doulas[0].lng], 12);
+    } else if (doulas.length > 1) {
+        const bounds = L.featureGroup(Object.values(markers)).getBounds().pad(0.15);
+        animate ? map.flyToBounds(bounds, opts) : map.fitBounds(bounds);
+    } else {
+        animate ? map.flyTo([20, 0], 2, opts) : map.setView([20, 0], 2);
+    }
 }
+showAllDoulas();
+const overviewZoom = map.getZoom();
 
 // --- Card → map interaction ------------------------------------------
 function setActiveCard(id) {
@@ -527,6 +660,29 @@ function selectDoula(id) {
                         <i class="bi bi-telephone me-1"></i>Phone</a>` : '',
     ].filter(Boolean).join('');
 
+    const lgbtqLabel = { yes: 'Yes', no: 'No', not_specified: 'Not specified' }[d.lgbtq] || 'Not specified';
+    const detailRows = [
+        ['Type of doula',             d.cats ? esc(d.cats) : '—'],
+        ['LGBTQIA+ affirming',        lgbtqLabel],
+        ['Online sessions available', d.online ? 'Yes' : 'No'],
+        ['Shared heritage / cultural background', d.heritage ? esc(d.heritage) : '—'],
+        ['Years of experience',       d.years !== '' && d.years !== null ? esc(d.years) : '—'],
+        ['Location',                  esc(d.city) + ', ' + esc(d.country)],
+        ['Languages',                 d.langs ? esc(d.langs) : '—'],
+        ['Email',   d.email   ? `<a href="mailto:${esc(d.email)}">${esc(d.email)}</a>` : '—'],
+        ['Phone',   d.phone   ? `<a href="tel:${esc(d.phone)}">${esc(d.phone)}</a>`    : '—'],
+        ['Website', d.website ? `<a href="${esc(d.website)}" target="_blank" rel="noreferrer" class="text-break">${esc(d.website)}</a>` : '—'],
+    ];
+    const detailsHtml = `
+        <div class="mb-3">
+            <div class="fw-medium small text-uppercase text-muted mb-1" style="letter-spacing:.05em;">Details</div>
+            <dl class="row small mb-0">
+                ${detailRows.map(([k, v]) => `
+                <dt class="col-5 fw-normal text-muted">${k}</dt>
+                <dd class="col-7 mb-1">${v}</dd>`).join('')}
+            </dl>
+        </div>`;
+
     const distHtml = userCoords ? (() => {
         const km = haversineKm(userCoords.lat, userCoords.lng, d.lat, d.lng);
         const label = km < 1 ? Math.round(km * 1000) + ' m' : Math.round(km) + ' km';
@@ -561,6 +717,7 @@ function selectDoula(id) {
             <div class="fw-medium small text-uppercase text-muted mb-1" style="letter-spacing:.05em;">Languages</div>
             <div class="d-flex flex-wrap gap-1">${langBadges}</div>
         </div>` : ''}
+        ${detailsHtml}
         ${contactLinks ? `<div class="d-flex flex-wrap gap-2 mt-2">${contactLinks}</div>` : ''}
     `;
 
@@ -649,6 +806,30 @@ const LocateControl = L.Control.extend({
     }
 });
 new LocateControl({ position: 'topleft' }).addTo(map);
+
+// "Show all doulas" button — only visible when zoomed in past the overview
+const ShowAllControl = L.Control.extend({
+    onAdd: function() {
+        const btn = L.DomUtil.create('button', 'locate-btn');
+        btn.id    = 'showAllBtn';
+        btn.title = 'Zoom out to see all doulas on the map';
+        btn.innerHTML = '<i class="bi bi-arrows-angle-contract"></i> Show all doulas';
+        btn.style.display = 'none';
+        L.DomEvent.on(btn, 'click', function(e) {
+            L.DomEvent.stopPropagation(e);
+            map.closePopup();
+            showAllDoulas(true);
+        });
+        L.DomEvent.disableClickPropagation(btn);
+        return btn;
+    }
+});
+new ShowAllControl({ position: 'topleft' }).addTo(map);
+
+map.on('zoomend', () => {
+    document.getElementById('showAllBtn').style.display =
+        map.getZoom() > overviewZoom ? 'flex' : 'none';
+});
 
 // --- Invalidate map size on orientation change ------------------------
 window.addEventListener('orientationchange', () => setTimeout(() => map.invalidateSize(), 200));

@@ -1,4 +1,4 @@
-# Doula Registry — Project Context
+# Death Doula Registry — Project Context
 
 ## Application Overview
 An online **death doula registry** that allows people to find a certified/practicing death doula near them. Discovery is via both **text search** (country / city) and an **interactive world map** (with radius search via geodata).
@@ -74,7 +74,8 @@ Photo uploads live in `/var/www/deathdoulamap/uploads/` — this directory is gi
 ### Roles & Access
 - **Public:** Search/browse doulas — no account required
 - **Admin:** One admin user; adds and manages all doula listings via an admin GUI
-- No doula self-registration, no client accounts
+- **Doula (self-registration):** `/register.php`, protected by HTTP Basic auth (`doula` / `doula`, constants in the file). Submissions are saved as pending and must be approved by the admin
+- No client accounts
 
 ### Doula Profile Fields
 | Field | Type | Notes |
@@ -85,8 +86,11 @@ Photo uploads live in `/var/www/deathdoulamap/uploads/` — this directory is gi
 | Certifications | free text | e.g. "Certified by INELDA 2022" |
 | Years of experience | integer | nullable |
 | Languages spoken | structured list | multiselect in admin (pivot table) |
-| Categories | structured list | multiselect in admin (pivot table) |
-| Email | varchar | nullable |
+| Type of doula | structured list | multiselect in admin (`categories` pivot table); labelled "Type of doula" in UI |
+| LGBTQIA+ affirming | enum | `yes` / `no` / `not_specified` (default) |
+| Online sessions available | boolean | default 0 |
+| Shared heritage / cultural background | lookup (`heritage_id` → `heritages`) | single select, nullable. Search dropdown lists only `is_searchable = 1` (hides "Other" / "Prefer not to say"); "Prefer not to say" is never shown on the public profile |
+| Email | varchar | **required** in all forms (DB column still nullable for legacy rows); used for the approval email (`Mailer.php`) |
 | Phone | varchar | nullable |
 | Website / homepage | varchar | nullable |
 | City | varchar | text-searchable |
@@ -94,11 +98,11 @@ Photo uploads live in `/var/www/deathdoulamap/uploads/` — this directory is gi
 | Latitude | decimal(10,7) | for map + radius search |
 | Longitude | decimal(10,7) | for map + radius search |
 | Active | boolean | admin can toggle visibility |
-| Pending | boolean | internal flag |
+| Pending | boolean | set on self-registered profiles until approved. Status = Pending (is_pending=1), Active (is_active=1), Inactive. Public pages show only is_active=1 AND is_pending=0 |
 
 ### Location & Search
 - Single city per doula
-- Text search by **name**, **country**, and/or **city**, filterable by **category**
+- Text search by **name**, **country**, and/or **city**, filterable by **type of doula** (dropdown, default any), **LGBTQIA+ affirming** (dropdown, "Not specified" = any) and **online sessions** (checkbox, unticked = any)
 - Geodata (lat/lng) stored per doula for:
   - Plotting on a **world map**
   - **"Nearest doula"** button uses browser geolocation (requires HTTPS)
@@ -138,6 +142,8 @@ latitude         DECIMAL(10,7) NOT NULL
 longitude        DECIMAL(10,7) NOT NULL
 is_active        TINYINT(1) NOT NULL DEFAULT 1
 is_pending       TINYINT(1) NOT NULL DEFAULT 0
+lgbtq_affirming  ENUM('yes','no','not_specified') NOT NULL DEFAULT 'not_specified'
+online_sessions  TINYINT(1) NOT NULL DEFAULT 0
 created_at       TIMESTAMP
 updated_at       TIMESTAMP
 ```
@@ -147,6 +153,14 @@ updated_at       TIMESTAMP
 id    SMALLINT UNSIGNED AUTO_INCREMENT PRIMARY KEY
 name  VARCHAR(100) NOT NULL
 code  CHAR(2) NOT NULL        -- ISO 639-1 e.g. "en"
+```
+
+### `heritages`
+```sql
+id            TINYINT UNSIGNED AUTO_INCREMENT PRIMARY KEY
+name          VARCHAR(100) NOT NULL
+sort_order    TINYINT UNSIGNED NOT NULL DEFAULT 0
+is_searchable TINYINT(1) NOT NULL DEFAULT 1   -- 0 = hidden from public search
 ```
 
 ### `categories`
