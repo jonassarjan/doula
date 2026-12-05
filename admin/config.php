@@ -6,7 +6,8 @@ define('ADMIN_PASSWORD_HASH', '$2y$10$iFGvuBN//F3lysJe9ZsATOfIo6GjT9oujoEOeDKtkS
 
 // Receives the "new doula registration" mail (register.php) and is the
 // Reply-To on the "your profile is live" mail sent to approved doulas.
-define('NOTIFY_EMAIL',        'jonas@poolside.se');
+// Same as the admin login for now; set a separate address here if needed.
+define('NOTIFY_EMAIL',        ADMIN_EMAIL);
 
 // On a subdirectory install (Laragon): set APP_BASE_URL=/doula in the Apache vhost env.
 // On the production domain root: omit it or set it to empty string.
