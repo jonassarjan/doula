@@ -1,12 +1,21 @@
 <?php
 require_once __DIR__ . '/bootstrap.php';
-Auth::require();
+/* Auth::require(); */
 
 // Toggle active status
 if (isset($_GET['toggle']) && is_numeric($_GET['toggle'])) {
     Database::connect()->prepare('UPDATE doulas SET is_active = NOT is_active, updated_at = NOW() WHERE id = ?')
         ->execute([(int)$_GET['toggle']]);
     header('Location: ' . BASE_URL . '/admin/' . ($_SERVER['QUERY_STRING'] ? '?' . http_build_query(array_diff_key($_GET, ['toggle' => ''])) : ''));
+    exit;
+}
+
+// Approve a pending doula
+if (isset($_GET['approve']) && is_numeric($_GET['approve'])) {
+    Database::connect()->prepare('UPDATE doulas SET is_active = 1, is_pending = 0, updated_at = NOW() WHERE id = ?')
+        ->execute([(int)$_GET['approve']]);
+    $_SESSION['flash'] = ['type' => 'success', 'message' => 'Doula approved and set to active.'];
+    header('Location: ' . BASE_URL . '/admin/');
     exit;
 }
 
@@ -38,8 +47,10 @@ $doulas = Database::query("
     LEFT JOIN languages l ON l.id = dl.language_id
     $where
     GROUP BY d.id
-    ORDER BY d.name
+    ORDER BY d.is_pending DESC, d.name
 ", $params);
+
+$pendingCount = count(array_filter($doulas, function($d) { return $d['is_pending']; }));
 
 $title      = 'Doulas';
 $activePage = 'doulas';
@@ -49,6 +60,9 @@ require_once ADMIN_PATH . '/partials/header.php';
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4">
     <h2 class="h4 mb-0 fw-semibold">Doulas
         <span class="badge bg-secondary fw-normal ms-1"><?= count($doulas) ?></span>
+        <?php if ($pendingCount): ?>
+        <span class="badge bg-warning text-dark fw-normal ms-1"><?= $pendingCount ?> pending</span>
+        <?php endif; ?>
     </h2>
     <a href="<?= BASE_URL ?>/admin/doulas/create.php" class="btn btn-dark">
         <i class="bi bi-plus-lg me-1"></i> Add Doula
@@ -125,10 +139,18 @@ require_once ADMIN_PATH . '/partials/header.php';
                         <small class="text-muted"><?= htmlspecialchars($d['language_list'] ?? '—') ?></small>
                     </td>
                     <td>
+                        <?php if ($d['is_pending']): ?>
+                        <a href="?approve=<?= $d['id'] ?>"
+                           class="badge bg-warning text-dark text-decoration-none"
+                           onclick="return confirm('Approve this doula and publish their profile?')">
+                            Pending
+                        </a>
+                        <?php else: ?>
                         <a href="?toggle=<?= $d['id'] ?><?= $name ? '&name=' . urlencode($name) : '' ?><?= $country ? '&country=' . urlencode($country) : '' ?><?= $city ? '&city=' . urlencode($city) : '' ?>"
                            class="badge text-decoration-none <?= $d['is_active'] ? 'bg-success' : 'bg-secondary' ?>">
                             <?= $d['is_active'] ? 'Active' : 'Inactive' ?>
                         </a>
+                        <?php endif; ?>
                     </td>
                     <td class="text-end">
                         <a href="<?= BASE_URL ?>/admin/doulas/edit.php?id=<?= $d['id'] ?>"

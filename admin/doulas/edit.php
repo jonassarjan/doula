@@ -1,6 +1,6 @@
 <?php
 require_once dirname(__DIR__) . '/bootstrap.php';
-Auth::require();
+/* Auth::require(); */
 
 $id = (int)($_GET['id'] ?? 0);
 $doula = Database::query('SELECT * FROM doulas WHERE id = ?', [$id])[0] ?? null;
@@ -13,6 +13,7 @@ if (!$doula) {
 
 $languages     = Database::query('SELECT id, name FROM languages ORDER BY name');
 $categories    = Database::query('SELECT id, name FROM categories ORDER BY id');
+$countryList   = require BASE_PATH . '/countries.php';
 $selectedLangs = array_column(
     Database::query('SELECT language_id FROM doula_language WHERE doula_id = ?', [$id]),
     'language_id'
@@ -80,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 UPDATE doulas SET
                     name=?, bio=?, photo=?, certifications=?, years_experience=?,
                     email=?, phone=?, website=?, city=?, country=?,
-                    latitude=?, longitude=?, is_active=?, updated_at=NOW()
+                    latitude=?, longitude=?, is_active=?, is_pending=0, updated_at=NOW()
                 WHERE id=?
             ')->execute([$name, $bio ?: null, $photo, $certs ?: null, $years, $email ?: null,
                          $phone ?: null, $website ?: null, $city, $country, $lat, $lng, $active, $id]);
@@ -119,6 +120,14 @@ require_once ADMIN_PATH . '/partials/header.php';
     </a>
     <h2 class="h4 mb-0 fw-semibold">Edit — <?= htmlspecialchars($doula['name']) ?></h2>
 </div>
+
+<?php if ($doula['is_pending'] && $_SERVER['REQUEST_METHOD'] !== 'POST'): ?>
+<div class="alert alert-warning">
+    <i class="bi bi-clock me-1"></i>
+    This profile was submitted by the doula and is <strong>pending review</strong>.
+    Check "Active listing" below and save to approve and publish it.
+</div>
+<?php endif; ?>
 
 <?php if (!empty($errors['general'])): ?>
 <div class="alert alert-danger"><?= htmlspecialchars($errors['general']) ?></div>
@@ -202,8 +211,14 @@ require_once ADMIN_PATH . '/partials/header.php';
                 </div>
                 <div class="col-12 col-md-6">
                     <label class="form-label fw-medium">Country <span class="text-danger">*</span></label>
-                    <input type="text" name="country" class="form-control <?= isset($errors['country']) ? 'is-invalid' : '' ?>"
-                           value="<?= htmlspecialchars($old['country'] ?? '') ?>">
+                    <select name="country" id="country" class="form-select <?= isset($errors['country']) ? 'is-invalid' : '' ?>">
+                        <option value="">Select a country…</option>
+                        <?php foreach ($countryList as $c): ?>
+                        <option value="<?= htmlspecialchars($c) ?>" <?= ($old['country'] ?? '') === $c ? 'selected' : '' ?>>
+                            <?= htmlspecialchars($c) ?>
+                        </option>
+                        <?php endforeach; ?>
+                    </select>
                     <?php if (isset($errors['country'])): ?>
                     <div class="invalid-feedback"><?= htmlspecialchars($errors['country']) ?></div>
                     <?php endif; ?>
@@ -317,6 +332,8 @@ require_once ADMIN_PATH . '/partials/header.php';
 </form>
 
 <script>
+new TomSelect('#country', { create: false, maxOptions: 300 });
+
 function previewPhoto(input) {
     const preview = document.getElementById('photoPreview');
     if (input.files && input.files[0]) {

@@ -6,7 +6,11 @@
     <title><?= htmlspecialchars($title ?? 'Admin') ?> — Doula Registry</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.bootstrap5.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
     <style>
+        .ts-wrapper.is-invalid .ts-control { border-color: #dc3545; padding-right: 2.25rem; }
+        .ts-wrapper.is-invalid ~ .invalid-feedback { display: block; }
         body { background: #f5f6fa; }
         .navbar-brand { letter-spacing: .02em; }
         .table-photo { width: 46px; height: 46px; object-fit: cover; border-radius: 50%; }

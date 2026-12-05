@@ -90,6 +90,7 @@ CREATE TABLE `doulas` (
     `latitude`         DECIMAL(10, 7)      NOT NULL,
     `longitude`        DECIMAL(10, 7)      NOT NULL,
     `is_active`        TINYINT(1)          NOT NULL DEFAULT 1,
+    `is_pending`       TINYINT(1)          NOT NULL DEFAULT 0,
     `created_at`       TIMESTAMP           NULL DEFAULT NULL,
     `updated_at`       TIMESTAMP           NULL DEFAULT NULL,
     PRIMARY KEY (`id`),
@@ -97,6 +98,35 @@ CREATE TABLE `doulas` (
     KEY `doulas_city_index` (`city`),
     KEY `doulas_is_active_index` (`is_active`),
     KEY `doulas_latlng_index` (`latitude`, `longitude`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+-- categories
+-- --------------------------------------------------------
+CREATE TABLE `categories` (
+    `id`   TINYINT UNSIGNED    NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(255)        NOT NULL,
+    PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `categories` (`name`) VALUES
+('Completed the Journey with Death and fully ready to be a death doula'),
+('Already practising as a death doula but not yet completed Journey with Death'),
+('Student of Death - doula in preparation'),
+('Affiliate Doula from another compatible training organisation');
+
+-- --------------------------------------------------------
+-- doula_category  (pivot)
+-- --------------------------------------------------------
+CREATE TABLE `doula_category` (
+    `doula_id`    BIGINT UNSIGNED     NOT NULL,
+    `category_id` TINYINT UNSIGNED    NOT NULL,
+    PRIMARY KEY (`doula_id`, `category_id`),
+    KEY `doula_category_category_id_index` (`category_id`),
+    CONSTRAINT `fk_doula_category_doula`
+        FOREIGN KEY (`doula_id`)    REFERENCES `doulas`     (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_doula_category_category`
+        FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --------------------------------------------------------

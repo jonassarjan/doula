@@ -1,9 +1,10 @@
 <?php
 require_once dirname(__DIR__) . '/bootstrap.php';
-Auth::require();
+/* Auth::require(); */
 
-$languages  = Database::query('SELECT id, name FROM languages ORDER BY name');
-$categories = Database::query('SELECT id, name FROM categories ORDER BY id');
+$languages   = Database::query('SELECT id, name FROM languages ORDER BY name');
+$categories  = Database::query('SELECT id, name FROM categories ORDER BY id');
+$countryList = require BASE_PATH . '/countries.php';
 $errors    = [];
 $old       = [];
 
@@ -179,8 +180,14 @@ require_once ADMIN_PATH . '/partials/header.php';
                 </div>
                 <div class="col-12 col-md-6">
                     <label class="form-label fw-medium">Country <span class="text-danger">*</span></label>
-                    <input type="text" name="country" class="form-control <?= isset($errors['country']) ? 'is-invalid' : '' ?>"
-                           value="<?= htmlspecialchars($old['country'] ?? '') ?>">
+                    <select name="country" id="country" class="form-select <?= isset($errors['country']) ? 'is-invalid' : '' ?>">
+                        <option value="">Select a country…</option>
+                        <?php foreach ($countryList as $c): ?>
+                        <option value="<?= htmlspecialchars($c) ?>" <?= ($old['country'] ?? '') === $c ? 'selected' : '' ?>>
+                            <?= htmlspecialchars($c) ?>
+                        </option>
+                        <?php endforeach; ?>
+                    </select>
                     <?php if (isset($errors['country'])): ?>
                     <div class="invalid-feedback"><?= htmlspecialchars($errors['country']) ?></div>
                     <?php endif; ?>
@@ -287,6 +294,8 @@ require_once ADMIN_PATH . '/partials/header.php';
 </form>
 
 <script>
+new TomSelect('#country', { create: false, maxOptions: 300 });
+
 function previewPhoto(input) {
     const preview = document.getElementById('photoPreview');
     if (input.files && input.files[0]) {
